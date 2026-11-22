@@ -68,3 +68,57 @@ What I learned from task 1
  A kernel needs a multiboot header, or the boot ioader will load it
  The linker script decides where code sits in memory, which is why it has to start at 1 MB
  A CPU trace is a way to verify behaviour even when the program produce no visible output.
+
+
+
+![alt text](image.png)
+
+
+Task 2
+2.1 Aim
+ In Task 1 the kernel was pure assembly. The aim of Task 2 is tolet loader.asm call functions written in C, so that from now on most of the OS can be written in C. I implemented sum_of_three from the book and two further functions of my own, max_of_two and factorial.
+
+2.2 Implementation
+    Step 1 - The C function (source/kmain.c)
+    I chose max_of_two (a branch) and factorial (a loop) because they use different kinds of C code from the simple addition in sum_of_three.
+
+
+    Step 2 - Setting up a stack (source/loader.asm) C functions keep their arguments, return address and local variables on the stack, but at boot there is no stack. I reserved 4 KB in the .bss section and pointed esp at the end of it, because the x86 stack grows.
+    . bss only reserves space and takes no room in the kernel file.
+
+    Step 3 - Calling C. The C calling convention passs arguments on the stack in reverse order, return the result in eax, and leaves the caller to remove the arguments again. For sum_of_three(0x100,0x200,0x300)
+
+    I call max_of_two(7,42) and factorial(5) in the same way and keep the resultsin esi and edi. Saving each result in its own register means I can see all three in the QEMU trace afterwards.
+
+    Step 4 - Extending the Makefile. i added a rule to compile the C file and added kmain.o to the objects that are linked.
+
+    The flags are needed because the kernel has no C library, no startup code and no stack protector support: - m32 builds 32-bit code to match -melf_i386, and -nostdlib -nostadinc-nostarfiles -nodefaultilibs -fno-builtin stop the compiler from relying on anything that does not exist yet. -Wall -Werror turn warnings into error so mistake are caught at build time.
+
+3.3 Testing 
+
+   I rebuilt from scratch and checked that the C functions were linked into the kernel:
+
+  make clean && make 
+  nm kernel.elf | rep -E "sum_of_three | max_of_two |factorial"
+
+  make and nm output.
+
+  Then I ran the OS with make run, stopped it after a few seconds, and scratched the trace for the line where all three results are present together:
+
+  grep -B1 -E "ESI=000002a EDI=0000078" logQ.txt | head -3
+
+  trace showing the results
+
+  Thetrace shows
+   EBX=000000600-sum_of_three returned 0x600
+   ESI=000002a-max_of_two(7,42) returned 42
+   EDI-00000078-factorial(5) return 120
+   ESP=00102000-this is kernel_stack + 4096, the original top of my stack. it shows every push was balanced by add esp, so the stack was left clean after the three cells.
+
+   All three C functions were called from assembly and returned the expected values.
+
+
+3.4 What I learned
+  Finding reliable evidence in the log. My first search, EBX=00000600, also matched lines from before my kernel started, which come from GRUB and the BIOS (for example EAX=000f4a28 EBX=00000600). Those lines do not prove my code worked. So I searched for the line where ESI=0000002a and EDI=00000078 appear together with EBX=00000600, which only happens after all three of my calls have finished.
+Why a stack is needed. C cannot run without a stack, and nothing sets one up at boot. Reserving it in .bss and setting esp before the first call is what makes calling C possible at all.
+
