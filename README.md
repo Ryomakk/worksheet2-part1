@@ -122,3 +122,15 @@ Task 2
   Finding reliable evidence in the log. My first search, EBX=00000600, also matched lines from before my kernel started, which come from GRUB and the BIOS (for example EAX=000f4a28 EBX=00000600). Those lines do not prove my code worked. So I searched for the line where ESI=0000002a and EDI=00000078 appear together with EBX=00000600, which only happens after all three of my calls have finished.
 Why a stack is needed. C cannot run without a stack, and nothing sets one up at boot. Reserving it in .bss and setting esp before the first call is what makes calling C possible at all.
 
+
+
+
+
+4.Task 3 - Framebuffer
+4.1 Aim
+ Give the kernel its first output. I wrote aa framebuffer driver in drivers/ and extended it into a small 2D text API: move the cursor to (x,y), print strings and numbers, set the text colour and clear the screen. I then wrote a test kernel that uses every function.
+
+4.2 Implementation
+Memory-mapped
+
+![alt text](image.png)
