@@ -131,6 +131,75 @@ Why a stack is needed. C cannot run without a stack, and nothing sets one up at 
  Give the kernel its first output. I wrote aa framebuffer driver in drivers/ and extended it into a small 2D text API: move the cursor to (x,y), print strings and numbers, set the text colour and clear the screen. I then wrote a test kernel that uses every function.
 
 4.2 Implementation
-Memory-mapped
+The text-mode framebuffer is mapped at address 0xB8000. The screen is 80 column sby 25 rows,and each cell
+is 16 bit value, so writing to memory changes what is on the screen;
+
+'''
+bits 15-12 background colour
+bits 11-8  foreground colour 
+bits 7-0   ASCII code
+'''
+
+'''c
+define FB_ADDRESS 0x000B8000
+static volatile unsigned short *const fb = (volatile unsigned short *)FB_ADDRESS;
+
+fb[cursor_y * FB_COLS + cursor_x] = make_cell(c, color);
+'''
+
+The pointer is volatile so the compiler does not optimise the writes away, because they have an effect on the hardware that the compiler cannot see.
+
+I/O ports: moving the cursor. The blinking cursor is not part of the memory buffer. It is controlled through two I/O ports, 0x3D4 (command) and 0x3D5 (data). I send the cursor position, y * 80 + x, as two bytes: first the command 14 followed by the high byte, then command 15 followed by the low byte.
+
+'''c
+outb(FB_COMMAND_PORT, FB_HIGH_BYTE_COMMAND);
+outb(FB_DATA_PORT, (pos >> 8) & 0x00FF);
+outb(FB_COMMAND_PORT, FB_LOW_BYTE_COMMAND);
+outb(FB_DATA_PORT, pos & 0x00FF);
+'''
+
+C has no way to execute the x86 out instruction, so I wrote outb (and inb) in assembly in drivers/io.s and call them from C using the same stack convention as in Task 2: the arguments are on the stack, so outb reads the port from [esp + 4] and the data from [esp + 8] and executes out dx, al.
+
+Makefile and running in QEMU. I added rules for framebuffer.c and io.s, and -Idrivers so that #include "framebuffer.h" works. The run rule now starts QEMU in curses mode so that the framebuffer is drawn in the terminal, with a telnet monitor so that QEMU can be stopped:
+
+'''
+run: os.iso
+	qemu-system-i386 -display curses -monitor telnet::$(PORT),server,nowait \
+		-serial mon:stdio -boot d -cdrom os.iso -m 32 -d cpu -D logQ.txt
+'''
+
+In curses mode QEMU takes over the terminal, so Ctrl-C no longer works. I quit from a second terminal:
+
+'''
+telnet localhost 45454
+quit
+'''
+
+The monitor port defaults to 45454 as in the worksheet. On a shared machine this port can already be in use, so I made it a variable that can be changed with make run PORT=47123 (then connect with telnet localhost 47123). I kept the old non-graphical run as make trace.
 
 ![alt text](image.png)
+
+4.3 Testing and evidence
+source/kmain.c is my test kernel. loader.asm sets up the stack and calls kmain. The test uses every function in the API:
+    fb_clear and fb_set_color to start with a clean screen and a title with a different background colour.
+    fb_move to put the title in the middle of the screen, a text at the bottom right (60, 23), and the final cursor position (0, 15).
+    fb_write with \n for strings and multiple lines.
+    A loop that prints all 16 colours as background blocks.
+    fb_write_dec with a positive and a negative number, and fb_write_hex with 0xCAFEBABE.
+    The three C functions from Task 2, with their results printed on screen.
+
+Task 3 running in QEMU
+The screenshot shows:
+    The title Tiny OS - Framebuffer in a different colour, positioned with fb_move.
+    The two green lines, so \n works.
+    The palette of background colours.
+    12345 and -42 in decimal, and 0xCAFEBABE in hex.
+    sum_of_three = 6, max_of_two = 42 and factorial = 120, the Task 2 functions returning the correct results.
+    cursor test (60,23) at the bottom right, so fb_move also works far from the top left.
+    The blinking cursor right after >  at row 15, which shows that the cursor position written through the I/O ports is correct.
+    After the test the kernel returns to the jmp .loop in loader.asm, so the screen stays as it is. Nothing reacts to the keyboard yet, because that is Part 2.
+
+4.4 Problems and what I learned
+    ・Port 45454 was already in use. make run failed with "Address already in use". pgrep showed that none of my own QEMU processes were running, so another user on the shared machine was using the port. I changed the Makefile to take the port from a PORT variable.
+    I could not see the whole screen. The VS Code terminal panel was smaller than the 80x25 framebuffer, so the top of the screen was cut off even though the code was correct. Maximising the panel fixed it.
+    Two palette blocks look missing. Colour 0 (black) and colour 8 (dark grey) are drawn in nearly the same colour as the terminal background, so the 16 blocks look like 7 + gap + 7. The title also appears purple rather than blue, because the terminal theme decides how curses maps the colours.
