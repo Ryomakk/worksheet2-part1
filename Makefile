@@ -7,21 +7,23 @@ CFLAGS  = -m32 -nostdlib -nostdinc -fno-builtin -fno-stack-protector \
           -Idrivers -c
 LDFLAGS = -T source/link.ld -melf_i386
 
-OBJECTS = loader.o kmain.o framebuffer.o io.o
+OBJECTS = loader.o kmain.o framebuffer.o io.o pic.o \
+          hardware_interrupt_enabler.o interrupt_handlers.o interrupt_asm.o \
+          interrupts.o keyboard.o input.o
 
 all: os.iso
 
 loader.o: source/loader.asm
 	$(AS) $(ASFLAGS) $< -o $@
 
-io.o: drivers/io.s
-	$(AS) $(ASFLAGS) $< -o $@
-
 kmain.o: source/kmain.c drivers/framebuffer.h
 	$(CC) $(CFLAGS) $< -o $@
 
-framebuffer.o: drivers/framebuffer.c drivers/framebuffer.h drivers/io.h
+%.o: drivers/%.c $(wildcard drivers/*.h)
 	$(CC) $(CFLAGS) $< -o $@
+
+%.o: drivers/%.s
+	$(AS) $(ASFLAGS) $< -o $@
 
 kernel.elf: $(OBJECTS) source/link.ld
 	ld $(LDFLAGS) $(OBJECTS) -o kernel.elf
@@ -42,9 +44,13 @@ os.iso: kernel.elf iso/boot/grub/stage2_eltorito
 		-o os.iso \
 		iso
 
-# Curses mode so the framebuffer is shown in the terminal. Quit from a second
-# terminal: telnet localhost 45454   then type: quit
+# Curses mode. Quit from a second terminal: telnet localhost 45454, then: quit
 run: os.iso
+	qemu-system-i386 -display curses -monitor telnet::$(PORT),server,nowait \
+		-serial mon:stdio -boot d -cdrom os.iso -m 32
+
+# Same as run, but also writes a CPU trace (the file gets very large)
+run-trace: os.iso
 	qemu-system-i386 -display curses -monitor telnet::$(PORT),server,nowait \
 		-serial mon:stdio -boot d -cdrom os.iso -m 32 -d cpu -D logQ.txt
 
@@ -52,7 +58,11 @@ run: os.iso
 trace: os.iso
 	qemu-system-i386 -nographic -boot d -cdrom os.iso -m 32 -d cpu -D logQ.txt
 
+# Task 1 (minimal kernel) from Part 1
+task1:
+	$(MAKE) -C examples/task1 run
+
 clean:
 	rm -f *.o kernel.elf os.iso iso/boot/kernel.elf logQ.txt
 
-.PHONY: all run trace clean
+.PHONY: all run run-trace trace task1 clean

@@ -1,0 +1,190 @@
+---
+
+## Task 2 - Input buffer API (`getc` / `readline`)
+
+### 2.1 Aim
+
+In Task 1 the interrupt handler printed each character straight to the screen. That is fine for echoing, but other parts of the OS cannot ask "what did the user type?". Task 2 adds an **input buffer**. The interrupt handler stores characters in it, and the rest of the kernel takes them out later with `getc()` or `readline()`.
+
+```
+key press -> interrupt_handler -> input_put()  -> [ circular buffer ] -> getc() -> readline()
+              (producer: writes head)                                   (consumer: writes tail)
+```
+
+### 2.2 Implementation
+
+#### Step 1 - The circular buffer (`drivers/input.c`)
+
+The buffer is a fixed array of 256 bytes with two indexes:
+
+- `head`: where the next character will be written (only the interrupt handler changes it)
+- `tail`: where the next character will be read (only `getc` changes it)
+
+Both wrap around to 0 at the end of the array, so the same memory is reused forever and nothing needs to be shifted or allocated.
+
+```c
+static volatile char buffer[INPUT_BUFFER_SIZE];
+static volatile u32int head = 0;   /* written by the interrupt handler */
+static volatile u32int tail = 0;   /* written by getc */
+
+int input_put(char c)
+{
+    u32int next = (head + 1) % INPUT_BUFFER_SIZE;
+    if (next == tail) {
+        return 0;                  /* full: drop the character */
+    }
+    buffer[head] = c;
+    head = next;
+    return 1;
+}
+```
+
+- **Empty** when `head == tail`.
+- **Full** when `(head + 1) % SIZE == tail`. One slot is always left unused. Without it, "full" and "empty" would both look like `head == tail` and could not be told apart.
+- **Overflow:** when the buffer is full the new character is **dropped**. The old, unread characters are never overwritten, and nothing is written outside the array. `input_put` returns 0 so the caller knows.
+
+#### Step 2 - `getc` (`drivers/input.c`)
+
+`input_try_getc` is the non-blocking version. It returns `-1` if the buffer is empty. `getc` builds on it and waits until a character arrives:
+
+```c
+int input_try_getc(void)
+{
+    char c;
+    if (head == tail) {
+        return -1;                 /* empty */
+    }
+    c = buffer[tail];
+    tail = (tail + 1) % INPUT_BUFFER_SIZE;
+    return (unsigned char)c;
+}
+
+char getc(void)
+{
+    int c;
+    while ((c = input_try_getc()) < 0) {
+        __asm__ volatile ("hlt");  /* sleep until the next interrupt */
+    }
+    return (char)c;
+}
+```
+
+This is how the empty-buffer case is handled. `getc` does not return garbage, and it does not spin at full speed. `hlt` stops the CPU until the next interrupt, and the next key press wakes it up. `input_try_getc` is there for code that must not wait. Both are declared in `input.h`, so any part of the kernel can call them.
+
+#### Step 3 - `readline` (`drivers/input.c`)
+
+`readline(buf, size)` reads characters with `getc` until Enter, and stores them in a buffer supplied by the caller:
+
+```c
+int readline(char *buf, int size)
+{
+    int len = 0;
+    char c;
+
+    if (size <= 0) {
+        return 0;
+    }
+    for (;;) {
+        c = getc();
+        if (c == '\n') {
+            fb_putc('\n');
+            break;
+        }
+        if (c == '\b') {
+            if (len > 0) {
+                len--;
+                fb_putc('\b');
+            }
+            continue;
+        }
+        if (len < size - 1) {      /* leave room for '\0' */
+            buf[len++] = c;
+            fb_putc(c);
+        }
+    }
+    buf[len] = '\0';
+    return len;
+}
+```
+
+- **Buffer size limit:** at most `size - 1` characters are stored, so there is always room for the terminating `'\0'`. Extra characters are ignored and are not echoed, so the screen always matches what was stored.
+- **Backspace** removes the last stored character, but never goes before the start of the line.
+- **Error condition:** `size <= 0` returns 0 without touching the buffer.
+- The echo happens in `readline`, not in the interrupt handler. This way a character that is rejected (line too long) is not shown, and backspace is handled in one place.
+- The return value is the length of the line.
+
+#### Step 4 - Connecting the interrupt handler (`drivers/interrupts.c`)
+
+The handler no longer prints. It only puts the character into the buffer:
+
+```c
+if (ascii != 0) {
+    input_put((char)ascii);
+}
+```
+
+Keeping the handler this short is good practice: interrupt handlers should do as little as possible.
+
+#### Step 5 - Synchronisation between the handler and the buffer
+
+There is one producer (the interrupt handler) and one consumer (`getc`). Each index is written by only one side:
+
+- the handler only writes `head` and reads `tail`
+- `getc` only writes `tail` and reads `head`
+
+So the two sides never write the same variable and no lock is needed. Both indexes and the array are `volatile`. `getc` waits in a loop for `head` to change, and the compiler cannot see that an interrupt changes it. Without `volatile` the compiler could read `head` once and loop forever.
+
+**Known limitation:** if a key interrupt arrives between the `head == tail` check and the `hlt` in `getc`, the CPU sleeps until the *next* interrupt, so that character is seen one key press late. Using `sti; hlt` as a pair would remove this gap. I left it out because the keyboard is the only interrupt source and the effect is small.
+
+#### Step 6 - Makefile
+
+`input.o` was added to `OBJECTS`:
+
+```make
+OBJECTS = loader.o kmain.o framebuffer.o io.o pic.o \
+          hardware_interrupt_enabler.o interrupt_handlers.o interrupt_asm.o \
+          interrupts.o keyboard.o input.o
+```
+
+### 2.3 Testing
+
+The test is in `kmain`. It reads one line with a large buffer, then one with a tiny buffer (8 bytes) to test the size limit:
+
+```c
+char line[64];
+int n;
+
+fb_write("Type a line: ");
+n = readline(line, sizeof(line));
+fb_write("You typed (");
+fb_write_dec(n);
+fb_write(" chars): ");
+fb_write(line);
+fb_write("\n");
+
+fb_write("Type another: ");
+readline(line, 8);                 /* tiny buffer: tests the size limit */
+fb_write("Stored: ");
+fb_write(line);
+fb_write("\n");
+```
+
+I typed `hello` for the first line, and `abcdefghijkl` (12 characters) for the second:
+
+screenshot part2.task2
+
+| Test | Result |
+|---|---|
+| `hello` then Enter | `You typed (5 chars): hello`, so the length and content are correct |
+| 12 characters into an 8-byte buffer | `Stored: abcdefg`, so only `size - 1 = 7` characters were kept and nothing overflowed |
+| Waiting without typing | The screen does not freeze or flicker, because `getc` sleeps with `hlt` and wakes on the next key |
+| Backspace | Removes the last character from both the screen and the stored line |
+
+### 2.4 Problems and what I learned
+
+- **`implicit declaration of function 'readline'`.** `kmain.c` did not include `input.h`. `-Werror` turns this warning into an error, so the build stopped. Adding `#include "input.h"` fixed it.
+- **Typing did nothing at first.** The build passed, but `interrupts.c` was still printing with `fb_putc` and never called `input_put`, so the characters never reached `readline`. I found it with `grep -n "input" drivers/interrupts.c`, which showed no `input_put`. Switching the handler to `input_put` fixed it.
+- **Two producers of the same bug.** Both problems compiled or linked fine on their own. A successful build does not mean the parts are connected, so I test each step with a visible result.
+- **Why `volatile` matters.** A variable changed by an interrupt looks unchanged to the compiler. `volatile` forces a real memory read each time.
+- **Why one slot stays empty.** It is the simplest way to tell a full buffer from an empty one using only `head` and `tail`.
+- **Interrupt handlers should be small.** Doing the echo and the line editing in `readline` rather than in the handler keeps the time spent in the handler short.

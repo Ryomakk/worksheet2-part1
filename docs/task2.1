@@ -1,0 +1,185 @@
+# Part 2 - Keyboard and Interrupts
+
+## Task 1 - Display keyboard input
+
+### 1.1 Aim
+
+Make the OS react to the keyboard. Instead of polling, the keyboard raises an **interrupt** when a key is pressed. The CPU pauses what it is doing, runs my handler, reads the key, and prints the character on the screen. Backspace removes the last character and Enter moves to a new line.
+
+### 1.2 How a key press reaches the screen
+
+```
+key press
+  -> keyboard controller raises IRQ1
+  -> PIC (remapped) turns it into interrupt 33 (0x21)
+  -> CPU looks up entry 33 in the IDT
+  -> interrupt_handler_33        (interrupt_asm.s)
+  -> common_interrupt_handler    (saves registers, calls C)
+  -> interrupt_handler()         (interrupts.c)
+  -> inb(0x60) reads the scan code
+  -> keyboard_scan_code_to_ascii()
+  -> fb_putc()                   (framebuffer from Part 1)
+  -> pic_acknowledge()
+```
+
+### 1.3 Implementation
+
+#### Step 1 - Types (`drivers/types.h`)
+
+Fixed-size types (`u8int`, `u16int`, `u32int`, ...) are used for hardware structures, because the size of each field matters.
+
+#### Step 2 - Remapping the PIC (`drivers/pic.c`)
+
+By default the PIC delivers IRQ 0-7 as interrupts 8-15, which clash with the CPU's own exceptions (0-31). `pic_remap` sends the initialisation words (ICW1 to ICW4) to both PICs so that IRQs start at `0x20`. The keyboard (IRQ1) then becomes interrupt `0x21` = 33.
+
+```c
+outb(PIC_1_COMMAND, ICW1_INIT | ICW1_ICW4);   /* start initialisation */
+outb(PIC_1_DATA, (u8int)offset1);             /* ICW2: vector offset  */
+outb(PIC_1_DATA, 0x04);                       /* ICW3: slave on IRQ2  */
+outb(PIC_1_DATA, ICW4_8086);                  /* ICW4: 8086 mode      */
+```
+
+`pic_acknowledge` writes `0x20` to the PIC when the handler has finished. Without this the PIC never sends another interrupt, so only the first key press would work.
+
+#### Step 3 - The IDT (`drivers/interrupts.c`)
+
+The Interrupt Descriptor Table tells the CPU which function to run for each interrupt number. Each entry is a packed struct, because the CPU expects an exact layout. The handler address is split into a low and a high 16-bit half.
+
+```c
+idt_descriptors[index].offset_low  = address & 0xFFFF;
+idt_descriptors[index].offset_high = (address >> 16) & 0xFFFF;
+idt_descriptors[index].segment_selector = 0x08;   /* kernel code segment */
+idt_descriptors[index].type_and_attr = 0x8E;      /* present, ring 0, 32-bit interrupt gate */
+```
+
+The table is loaded with the `lidt` instruction, wrapped in `load_idt` (`drivers/interrupt_handlers.s`). The `size` given to `lidt` is the table size **minus one**:
+
+```c
+idt.size = sizeof(struct IDTDescriptor) * INTERRUPTS_DESCRIPTOR_COUNT - 1;
+```
+
+Only the keyboard entry (33) is installed. All other interrupt masks are set so the PIC does not deliver them:
+
+```c
+outb(PIC_1_DATA, 0xFD);   /* unmask IRQ1 only */
+outb(PIC_2_DATA, 0xFF);
+```
+
+#### Step 4 - The assembly stub (`drivers/interrupt_asm.s`)
+
+The CPU jumps to `interrupt_handler_33`, which pushes a dummy error code and the interrupt number, then jumps to `common_interrupt_handler`. That saves the registers, calls the C function `interrupt_handler`, restores the registers, removes the two pushed values, and returns with `iret`.
+
+```nasm
+common_interrupt_handler:
+    push edi
+    push esi
+    push ebp
+    push edx
+    push ecx
+    push ebx
+    push eax
+    call interrupt_handler
+    pop eax
+    ...
+    add esp, 8        ; remove interrupt number and error code
+    iret
+```
+
+The registers are pushed in the **reverse** order of the fields in `struct cpu_state`. The C calling convention puts the first argument at the lowest address, so the last value pushed becomes the first field (`eax`).
+
+#### Step 5 - Enabling interrupts (`drivers/hardware_interrupt_enabler.s`)
+
+`sti` and `cli` are wrapped in `enable_hardware_interrupts` and `disable_hardware_interrupts`. `kmain` installs the IDT first and enables interrupts last, so no interrupt can arrive before the table is ready.
+
+```c
+interrupts_install_idt();
+enable_hardware_interrupts();
+```
+
+After `kmain` returns, `loader.asm` sits in `jmp .loop`. Interrupts still fire inside the loop, so the keyboard keeps working.
+
+#### Step 6 - Reading and converting the key (`drivers/keyboard.c`)
+
+The keyboard controller gives a **scan code** on port `0x60`, not an ASCII character. `keyboard_scan_code_to_ascii` converts it with a `switch` for a US QWERTY layout. Releasing a key sends the same code with bit 7 set, so key releases are ignored.
+
+```c
+case INTERRUPTS_KEYBOARD:
+    while (inb(0x64) & 1) {                 /* data waiting? */
+        input = keyboard_read_scan_code();
+        if (!(input & 0x80) && input <= KEYBOARD_MAX_ASCII) {
+            ascii = keyboard_scan_code_to_ascii(input);
+            if (ascii != 0) {
+                fb_putc((char)ascii);       /* handles \b and \n */
+            }
+        }
+    }
+    pic_acknowledge(interrupt);
+    break;
+```
+
+Backspace and Enter need no special code here, because `fb_putc` from Part 1 already handles `\b` and `\n`.
+
+#### Step 7 - Makefile
+
+The new files are added to `OBJECTS`. Source files in `drivers/` are built by pattern rules:
+
+```make
+OBJECTS = loader.o kmain.o framebuffer.o io.o pic.o \
+          hardware_interrupt_enabler.o interrupt_handlers.o interrupt_asm.o \
+          interrupts.o keyboard.o
+
+%.o: drivers/%.c $(wildcard drivers/*.h)
+	$(CC) $(CFLAGS) $< -o $@
+%.o: drivers/%.s
+	$(AS) $(ASFLAGS) $< -o $@
+```
+
+`run` no longer writes a CPU trace, because every key press made `logQ.txt` grow to hundreds of MB. The old behaviour is kept as `make run-trace`.
+
+### 1.4 Differences from the worksheet code
+
+I changed some parts of the supplied code:
+
+| Worksheet | My version | Why |
+|---|---|---|
+| `idt.size = sizeof(...) * 256` | `... * 256 - 1` | `lidt` expects the limit, which is the size minus one |
+| Registers pushed `eax ... edi` | Pushed `edi ... eax` | The push order must match the field order of `struct cpu_state` |
+| `buffer_index` incremented but nothing stored | Removed in Task 1 | It did not store any input; a real buffer is built in Task 2 |
+| `frame_buffer.h`, `fb_write_char`, `fb_backspace`, `fb_newline` | `framebuffer.h`, `fb_putc` | My Part 1 driver already handles these cases |
+| Duplicate `inb` | Not added | `inb` already exists in `io.s` |
+
+### 1.5 Testing
+
+```bash
+make clean && make
+make run
+```
+
+![Build output, interrupts.c and keyboard.c compiled and linked](../screenshots/part2-task1-build.png)
+
+I clicked on the QEMU terminal and typed. The characters appear after the `>` prompt:
+
+screenshots/typing.png
+
+Backspace removes the last character:
+
+![After pressing backspace](../screenshots/part2-task1-backspace.png)
+
+Enter moves the cursor to a new line:
+
+![After pressing enter](../screenshots/part2-task1-enter.png)
+
+QEMU is stopped from a second terminal. I used a different port because the default one was in use:
+
+```bash
+telnet localhost 45454
+(qemu) quit
+```
+
+### 1.6 Problems and what I learned
+
+- **Nothing appeared when I typed.** The build worked and the interrupts fired, but `keyboard_scan_code_to_ascii` returned 0 for every key, because the `switch` was empty. I found it with `grep -c "case 0x" drivers/keyboard.c`, which gave 0. Adding the cases fixed it.
+- **Linker errors.** `undefined reference to interrupt_handler` and `interrupts_install_idt` appeared because `interrupts.o` and `keyboard.o` were not in `OBJECTS`. The code was correct but never linked.
+- **Port in use.** `make run` failed with "Address already in use" on port 45454. Another user on the shared machine was using it, so I used `make run PORT=47123`.
+- **Interrupts are asynchronous.** The kernel sits in `jmp .loop` doing nothing, and the work happens only when an interrupt arrives. That is why saving and restoring every register in the stub matters: the interrupted code must not notice anything happened.
+- **A scan code is not a character.** The hardware reports which key moved, not what it means, so the OS has to do the conversion.

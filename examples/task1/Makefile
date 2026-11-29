@@ -1,5 +1,9 @@
 all: os.iso
 
+OBJECTS = loader.o kmain.o framebuffer.o io.o pic.o \
+          hardware_interrupt_enabler.o interrupt_handlers.o interrupt_asm.o \
+          interrupts.o keyboard.o
+
 loader.o: loader.asm
 	nasm -f elf loader.asm -o loader.o
 

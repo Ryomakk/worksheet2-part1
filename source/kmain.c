@@ -1,6 +1,8 @@
 #include "framebuffer.h"
+#include "interrupts.h"
+#include "hardware_interrupt_enabler.h"
+#include "input.h"
 
-/* ---- Task 2 functions ---- */
 int sum_of_three(int arg1, int arg2, int arg3)
 {
     return arg1 + arg2 + arg3;
@@ -78,4 +80,30 @@ void kmain(void)
     fb_set_color(FB_LIGHT_GREY, FB_BLACK);
     fb_move(0, 15);
     fb_write("> ");
+
+    interrupts_install_idt();
+    enable_hardware_interrupts();
+
+    interrupts_install_idt();
+    enable_hardware_interrupts();
+
+    {
+        char line[64];
+        int n;
+
+        fb_write("Type a line: ");
+        n = readline(line, sizeof(line));
+        fb_write("You typed (");
+        fb_write_dec(n);
+        fb_write(" chars): ");
+        fb_write(line);
+        fb_write("\n");
+
+        fb_write("Type another: ");
+        readline(line, 8);                 /* tiny buffer: tests the size limit */
+        fb_write("Stored: ");
+        fb_write(line);
+        fb_write("\n");
+    }
 }
+
