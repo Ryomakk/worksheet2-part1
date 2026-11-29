@@ -1,0 +1,182 @@
+---
+
+## Task 3 - Terminal
+
+### 3.1 Aim
+
+Build a small shell on top of the keyboard and input buffer from Tasks 1 and 2. The terminal shows a prompt, reads a line, splits it into a command and its arguments, looks the command up in a table, and runs it. Unknown commands and empty input are handled without crashing.
+
+```
+myos> echo hello world
+hello world
+myos> foo
+Unknown command: foo
+Type 'help' for a list.
+```
+
+### 3.2 Implementation
+
+#### Step 1 - The command table (`drivers/terminal.c`)
+
+Each command is a name, a help text and a function pointer. All commands are stored in one array, so adding a command means adding one line.
+
+```c
+struct command {
+    const char *name;
+    const char *help;
+    void (*function)(char *args);
+};
+
+static const struct command commands[] = {
+    { "help",    "show available commands",      cmd_help },
+    { "echo",    "echo [text] - print the text", cmd_echo },
+    { "clear",   "clear the screen",             cmd_clear },
+    { "version", "show the OS version",          cmd_version },
+};
+
+#define COMMAND_COUNT ((int)(sizeof(commands) / sizeof(commands[0])))
+```
+
+Every handler has the same signature, `void f(char *args)`, so the terminal can call any of them the same way. `COMMAND_COUNT` is computed with `sizeof`, so the loop never needs updating when a command is added.
+
+#### Step 2 - The main loop
+
+```c
+void terminal_run(void)
+{
+    char line[LINE_SIZE];
+
+    fb_write(OS_VERSION "\nType 'help' for a list of commands.\n");
+    for (;;) {
+        fb_write("myos> ");
+        readline(line, LINE_SIZE);
+        execute(line);
+    }
+}
+```
+
+`readline` from Task 2 does the input, including backspace, the size limit (80 characters) and the echo. The loop never returns, because the kernel has nothing else to run. While waiting, `getc` sleeps with `hlt`, so the CPU is not busy.
+
+#### Step 3 - Parsing the line (`execute`)
+
+There is no C library, so the string handling is written by hand. The line is split **in place** by replacing the first space with `'\0'`, which avoids any memory allocation:
+
+```c
+/* skip leading spaces */
+while (*command == ' ') {
+    command++;
+}
+if (*command == '\0') {
+    return;                         /* empty input */
+}
+
+/* split at the first space: command | args */
+args = command;
+while (*args && *args != ' ') {
+    args++;
+}
+if (*args == ' ') {
+    *args = '\0';
+    args++;
+    while (*args == ' ') {
+        args++;
+    }
+}
+```
+
+Example: `"  echo   hi"` becomes `command = "echo"` and `args = "hi"`. The result is two valid null-terminated strings pointing into the same line buffer.
+
+#### Step 4 - Lookup and execution
+
+```c
+for (i = 0; i < COMMAND_COUNT; i++) {
+    if (str_equal(command, commands[i].name)) {
+        commands[i].function(args);
+        return;
+    }
+}
+fb_write("Unknown command: ");
+fb_write(command);
+fb_write("\nType 'help' for a list.\n");
+```
+
+`str_equal` is a small replacement for `strcmp`, because the C library is not available. If nothing matches, an error message is printed and the loop continues, so a typo never stops the terminal.
+
+#### Step 5 - The commands
+
+| Command | What it does |
+|---|---|
+| `help` | Lists every command and its help text by walking the command table |
+| `echo [text]` | Prints the arguments. With no text it prints an empty line |
+| `clear` | Calls `fb_clear()` from Part 1 |
+| `version` | Prints the OS version (`Tiny OS 0.2`) |
+
+`help` reads from the same table that is used for lookup, so the help text can never get out of date.
+
+Unused parameters are marked with `(void)args;`, because the build uses `-Wextra -Werror` and an unused parameter would otherwise stop the build.
+
+#### Step 6 - Starting the terminal (`source/kmain.c`)
+
+```c
+interrupts_install_idt();
+enable_hardware_interrupts();
+
+fb_clear();
+terminal_run();
+```
+
+Interrupts are enabled first, because `readline` depends on keyboard interrupts. The screen is cleared so the terminal starts clean. `terminal.o` was added to `OBJECTS` in the Makefile.
+
+### 3.3 Handling bad input
+
+| Input | Behaviour |
+|---|---|
+| Empty line (just Enter) | `execute` returns at once, and the next prompt appears |
+| Only spaces | Skipped as leading spaces, then treated as empty |
+| Unknown command | `Unknown command: <name>` and a hint to use `help` |
+| Extra spaces such as `   echo   hi` | Ignored before the command and before the arguments |
+| Line longer than 80 characters | `readline` stops storing at `size - 1`, so there is no overflow |
+| Command with no arguments needed | `args` points to an empty string, never `NULL` |
+
+### 3.4 Testing
+
+```bash
+make clean && make
+make run PORT=48231
+```
+
+Start-up and `help`:
+
+![Terminal start-up and the help command](../screenshots/part2-task3-help.png)
+
+`echo` and `version`:
+
+![echo hello world and version](../screenshots/part2-task3-echo.png)
+
+An unknown command and an empty line:
+
+![Unknown command message and empty input](../screenshots/part2-task3-unknown.png)
+
+`clear` removes everything and leaves only the prompt:
+
+![Screen after clear](../screenshots/part2-task3-clear.png)
+
+QEMU is stopped from a second terminal:
+
+```bash
+telnet localhost 48231
+(qemu) quit
+```
+
+### 3.5 Problems and what I learned
+
+- **The terminal never appeared.** The screen kept showing `Type a line:` from Task 2. The build passed, but `kmain.c` still contained the old test block, which waited for input before reaching `terminal_run()`. A successful build does not mean the new code runs, so I checked with `grep -n "terminal\|readline" source/kmain.c`.
+- **Repeated pasting.** While fixing `kmain.c` the same lines were pasted several times, so `interrupts_install_idt()` and `terminal_run()` appeared more than once. I rebuilt the end of the file in one step with `head`, `cat` and a heredoc, then checked it with `grep`. Looking at the file with `tail` before editing it avoids this.
+- **A stale QEMU.** An old QEMU process kept the monitor port and showed the previous version of the OS. `pkill -9 -u $USER qemu-system-i386` removed it, and I used another port with `PORT=48231`.
+- **Function pointers make a clean design.** A table of `{name, help, function}` replaces a long `if/else` chain, and the same table drives both lookup and `help`.
+- **Without a C library everything is manual.** `strcmp` and the string splitting had to be written by hand. Splitting in place avoids needing `malloc`.
+- **Layers build on each other.** The terminal is short only because the earlier tasks work: interrupts feed the buffer, `readline` edits the line, and the framebuffer draws it.
+
+### 3.6 Possible extensions
+
+Not implemented, but the structure allows them: command history with the arrow keys (needs extended scan codes), tab completion over `commands[]`, colour commands through `fb_set_color`, and a `shutdown` command.

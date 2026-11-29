@@ -9,7 +9,7 @@ LDFLAGS = -T source/link.ld -melf_i386
 
 OBJECTS = loader.o kmain.o framebuffer.o io.o pic.o \
           hardware_interrupt_enabler.o interrupt_handlers.o interrupt_asm.o \
-          interrupts.o keyboard.o input.o
+          interrupts.o keyboard.o input.o terminal.o
 
 all: os.iso
 
