@@ -1,0 +1,114 @@
+# Task 2 - Calling C from assembly
+
+## 2.1 Aim
+
+In Task 1 the kernel was pure assembly. The aim of Task 2 is to let `loader.asm` hand control to C, so that from now on most of the OS can be written in C. I implemented `sum_of_three` from the book and two further functions of my own, `max_of_two` and `factorial`.
+
+## 2.2 Implementation
+
+### Step 1 - The C functions (`source/kmain.c`)
+
+I chose `max_of_two` (a branch) and `factorial` (a loop) because they use different kinds of C code from the simple addition in `sum_of_three`.
+
+```c
+int sum_of_three(int arg1, int arg2, int arg3)
+{
+    return arg1 + arg2 + arg3;
+}
+
+int max_of_two(int a, int b)
+{
+    return (a > b) ? a : b;
+}
+
+int factorial(int n)
+{
+    int result = 1;
+    while (n > 1) {
+        result *= n;
+        n--;
+    }
+    return result;
+}
+```
+
+### Step 2 - Setting up a stack (`source/loader.asm`)
+
+C functions keep their arguments, return address and local variables on the stack, but at boot there is no stack. I reserved 4 KB in the `.bss` section and pointed `esp` at the **end** of it, because the x86 stack grows downwards.
+
+```nasm
+KERNEL_STACK_SIZE equ 4096      ; size of the stack in bytes
+
+section .bss
+align 4
+kernel_stack:
+    resb KERNEL_STACK_SIZE      ; reserve 4 KB
+
+section .text
+loader:
+    mov esp, kernel_stack + KERNEL_STACK_SIZE   ; set up the stack
+    call kmain                                  ; hand over to C
+.loop:
+    jmp .loop
+```
+
+`.bss` only reserves space and takes no room in the kernel file, which is why the stack lives there rather than in `.data`.
+
+### Step 3 - Calling C
+
+`loader.asm` declares `extern kmain` and calls it once the stack is ready. `kmain` then calls the three functions above and prints their results (printing is built in Task 3).
+
+C functions called from assembly follow the C calling convention (cdecl):
+
+- arguments are pushed on the stack in reverse order (right to left);
+- the return value comes back in `eax`;
+- the caller removes the arguments from the stack afterwards.
+
+When the compiler builds `kmain.c`, it follows this convention for every call, so the functions are called correctly without any hand-written `push`/`call` code.
+
+### Step 4 - Extending the Makefile
+
+I added rules to compile the C files and added `kmain.o` to the objects that are linked.
+
+```make
+CC      = gcc
+CFLAGS  = -m32 -nostdlib -nostdinc -fno-builtin -fno-stack-protector \
+          -nostartfiles -nodefaultlibs -fno-pie -Wall -Wextra -Werror \
+          -Idrivers -c
+```
+
+The flags are needed because the kernel has no C library, no startup code and no stack protector support:
+
+- `-m32` builds 32-bit code to match `-melf_i386` in the linker.
+- `-nostdlib -nostdinc -nostartfiles -nodefaultlibs -fno-builtin` stop the compiler from relying on anything that does not exist yet.
+- `-fno-stack-protector` and `-fno-pie` remove features that need runtime support.
+- `-Wall -Wextra -Werror` turn warnings into errors so mistakes are caught at build time.
+
+## 2.3 Testing
+
+I rebuilt from scratch and checked that the C functions were linked into the kernel:
+
+```bash
+make clean && make
+nm kernel.elf | grep -E "sum_of_three|max_of_two|factorial|kmain"
+```
+
+![Output of make and nm showing the C functions linked into kernel.elf](screenshots/task2-nm.png)
+
+Then I ran the OS with `make run`. The three results are printed on the screen by `kmain`:
+
+```
+sum_of_three(1, 2, 3) = 6
+max_of_two(7, 42)     = 42
+factorial(5)          = 120
+```
+
+![The three C functions returning the expected results in QEMU](screenshots/task2-3-output.png)
+
+All three C functions were called from C code that was started by `loader.asm`, and they returned the expected values.
+
+## 2.4 What I learned
+
+- **Why a stack is needed.** C cannot run without a stack, and nothing sets one up at boot. Reserving it in `.bss` and setting `esp` before the first call is what makes calling C possible at all.
+- **The stack grows downwards.** `esp` has to point to the end of the reserved area, not the start, or the first `push` would write outside it.
+- **Calling convention.** Arguments on the stack and the result in `eax` is what lets assembly and C work together. I use the same convention again for `outb` in Task 3.
