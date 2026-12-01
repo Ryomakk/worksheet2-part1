@@ -5,6 +5,7 @@ CC      = gcc
 CFLAGS  = -m32 -nostdlib -nostdinc -fno-builtin -fno-stack-protector \
           -nostartfiles -nodefaultlibs -fno-pie -Wall -Wextra -Werror \
           -Idrivers -c
+CFLAGS += $(CFLAGS_EXTRA)
 LDFLAGS = -T source/link.ld -melf_i386
 
 OBJECTS = loader.o kmain.o framebuffer.o io.o pic.o \
@@ -66,3 +67,11 @@ clean:
 	rm -f *.o kernel.elf os.iso iso/boot/kernel.elf logQ.txt
 
 .PHONY: all run run-trace trace task1 clean
+
+# Task 2 demo: results of sum_of_three / max_of_two / factorial stay on screen
+task2:
+	$(MAKE) clean
+	$(MAKE) CFLAGS_EXTRA=-DTASK2_DEMO os.iso
+	$(MAKE) run PORT=47123
+
+.PHONY: task2

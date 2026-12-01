@@ -82,9 +82,14 @@ void kmain(void)
     fb_move(0, 15);
     fb_write("> ");
 
+#ifdef TASK2_DEMO
+    /* Task 2 demo: keep the results on screen */
+    for (;;) { }
+#else
     interrupts_install_idt();
     enable_hardware_interrupts();
 
     fb_clear();
     terminal_run();
+#endif
 }

@@ -1,18 +1,18 @@
-# Task 3 - Framebuffer
+Task 3 - Framebuffer
 
-## 3.1 Aim
+3.1 Aim
 
-Give the kernel its first output. I wrote a framebuffer driver in `drivers/` and extended it into a small 2D text API: move the cursor to (x, y), print strings and numbers, set the text colour and clear the screen. I then wrote a test kernel that uses every function.
+Give the kernel its first output. I wrote a framebuffer driver in 'drivers/' and extended it into a small 2D text API: move the cursor to (x, y), print strings and numbers, set the text colour and clear the screen. I then wrote a test kernel that uses every function.
 
-## 3.2 Implementation
+3.2 Implementation
 
 The text-mode framebuffer is mapped at address `0xB8000`. The screen is 80 columns by 25 rows, and each cell is a 16-bit value, so writing to memory changes what is on the screen:
 
-```
+'''
 bits 15-12  background colour
 bits 11-8   foreground colour
 bits 7-0    ASCII code
-```
+'''
 
 ```c
 #define FB_ADDRESS 0x000B8000
