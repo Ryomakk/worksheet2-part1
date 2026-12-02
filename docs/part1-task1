@@ -29,7 +29,7 @@ README.md
 
 The screenshot below shows the layout of the `iso` directory. It confirms that the GRUB files and the compiled kernel (`kernel.elf`) are in the locations the worksheet requires.
 
-screenshots/task1.iso.png
+![ISO directory structure](../screenshots/task1.iso.png)
 
 1.3 Implementation
 
@@ -138,7 +138,7 @@ EAX=cafebabe EBX=0002cd80 ECX=00000001 EDX=00000000
 EAX=cafebabe EBX=0002cd80 ECX=00000001 EDX=00000000
 ```
 
-screenshots/task1.cafebabe
+![screenshots/task1.cafebabe](../screenshots/cafebabe.png)
 
 `EAX=cafebabe` appears in the trace, so GRUB loaded the kernel and my `loader` code ran.
 

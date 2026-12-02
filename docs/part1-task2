@@ -95,8 +95,9 @@ I rebuilt from scratch and checked that the C functions were linked into the ker
 make clean && make
 nm kernel.elf | grep -E "sum_of_three|max_of_two|factorial|kmain"
 ```
+![screenshots/task2.png](../screenshots/task2.png)
+![ISO directory structure](../screenshots/part1-task2-kernel.png)
 
-screenshots/task2.png
 
 The final kernel starts a shell at the end of `kmain`, which clears the screen, so the results of the three functions would disappear immediately. For the demo I added a `TASK2_DEMO` switch: when it is defined, `kmain` stops after printing instead of starting the shell.
 
@@ -130,12 +131,12 @@ max_of_two(7, 42)     = 42
 factorial(5)          = 120
 ```
 
-screenshots/task2.png
+![screenshots/task2.png](../screenshots/task2.png)
 
 All three C functions were called from C code that was started by `loader.asm`, and they returned the expected values. After the demo, `make clean && make` restores the normal build, where `make run` starts the shell.
 
 2.4 What I learned
 
-- **Why a stack is needed.** C cannot run without a stack, and nothing sets one up at boot. Reserving it in `.bss` and setting `esp` before the first call is what makes calling C possible at all.
-- **The stack grows downwards.** `esp` has to point to the end of the reserved area, not the start, or the first `push` would write outside it.
-- **Calling convention.** Arguments on the stack and the result in `eax` is what lets assembly and C work together. I use the same convention again for `outb` in Task 3.
+- Why a stack is needed. C cannot run without a stack, and nothing sets one up at boot. Reserving it in `.bss` and setting `esp` before the first call is what makes calling C possible at all.
+- The stack grows downwards. `esp` has to point to the end of the reserved area, not the start, or the first `push` would write outside it.
+- Calling convention. Arguments on the stack and the result in `eax` is what lets assembly and C work together. I use the same convention again for `outb` in Task 3.

@@ -1,12 +1,12 @@
-# Part 2 - Keyboard and Interrupts
+Part 2 - Keyboard and Interrupts
 
-## Task 1 - Display keyboard input
+Task 1 - Display keyboard input
 
-### 1.1 Aim
+1.1 Aim
 
 Make the OS react to the keyboard. Instead of polling, the keyboard raises an **interrupt** when a key is pressed. The CPU pauses what it is doing, runs my handler, reads the key, and passes the character on so it can be shown on the screen. Backspace removes the last character and Enter moves to a new line.
 
-### 1.2 How a key press reaches the screen
+1.2 How a key press reaches the screen
 
 This is the Task 1 version, where the handler prints directly. In Task 2 the printing moved into `readline` (see section 1.4).
 
@@ -24,13 +24,13 @@ key press
   -> pic_acknowledge()
 ```
 
-### 1.3 Implementation
+1.3 Implementation
 
-#### Step 1 - Types (`drivers/types.h`)
+Step 1 - Types (`drivers/types.h`)
 
 Fixed-size types (`u8int`, `u16int`, `u32int`, ...) are used for hardware structures, because the size of each field matters.
 
-#### Step 2 - Remapping the PIC (`drivers/pic.c`)
+Step 2 - Remapping the PIC (`drivers/pic.c`)
 
 By default the PIC delivers IRQ 0-7 as interrupts 8-15, which clash with the CPU's own exceptions (0-31). `pic_remap` sends the initialisation words (ICW1 to ICW4) to both PICs so that IRQs start at `0x20`. The keyboard (IRQ1) then becomes interrupt `0x21` = 33.
 

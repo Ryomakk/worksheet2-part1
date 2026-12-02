@@ -97,7 +97,7 @@ The monitor port defaults to 45454 as in the worksheet. On a shared machine this
 
 The final kernel clears the screen and starts a shell after this test, so the output would disappear immediately. To capture it, `make task2` builds the kernel with a `TASK2_DEMO` switch (see Task 2) that stops after printing and keeps the screen as it is.
 
-screenshots/task3.png
+![screenshots/task3.png](../screenshots/task3.png)
 
 The screenshot shows:
 
@@ -113,9 +113,7 @@ Testing `fb_clear`
 
 To show that `fb_clear` really erases the screen, I temporarily wrote a line of text with a red background, waited, and then called `fb_clear()`. This test code is not in the final kernel.
 
-![Before fb_clear: red text is on the screen](screenshots/task3-clear-before.png)
 
-![After fb_clear: the screen is empty](screenshots/task3-clear-after.png)
 
 How to reproduce
 
@@ -127,7 +125,7 @@ make clean && make         # back to the normal build (make run starts the shell
 
 3.4 Problems and what I learned
 
-- **Port 45454 was already in use.** `make run` failed with "Address already in use". `pgrep -u $USER` showed that none of my own QEMU processes were running, so another user on the shared machine was using the port. I changed the Makefile to take the port from a `PORT` variable.
-- **I could not see the whole screen.** The terminal panel was smaller than the 80x25 framebuffer, so the top of the screen was cut off even though the code was correct. Maximising the panel fixed it.
-- **Two palette blocks look missing.** Colour 0 (black) and colour 8 (dark grey) are drawn in nearly the same colour as the terminal background, so the 16 blocks look like 7 + gap + 7. The title also appears purple rather than blue, because the terminal theme decides how curses maps the colours.
-- **Memory-mapped I/O and I/O ports are different.** Characters are written by storing to an address (`0xB8000`), but the cursor needs the `out` instruction, which C cannot express. That is why a small piece of assembly is needed.
+- Port 45454 was already in use. `make run` failed with "Address already in use". `pgrep -u $USER` showed that none of my own QEMU processes were running, so another user on the shared machine was using the port. I changed the Makefile to take the port from a `PORT` variable.
+- I could not see the whole screen. The terminal panel was smaller than the 80x25 framebuffer, so the top of the screen was cut off even though the code was correct. Maximising the panel fixed it.
+- Two palette blocks look missing. Colour 0 (black) and colour 8 (dark grey) are drawn in nearly the same colour as the terminal background, so the 16 blocks look like 7 + gap + 7. The title also appears purple rather than blue, because the terminal theme decides how curses maps the colours.
+- Memory-mapped I/O and I/O ports are different.Characters are written by storing to an address (`0xB8000`), but the cursor needs the `out` instruction, which C cannot express. That is why a small piece of assembly is needed.
