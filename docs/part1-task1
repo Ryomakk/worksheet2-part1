@@ -56,6 +56,7 @@ loader:
     jmp .loop                   ; loop forever
 ```
 
+- I set the flags to zero because this minimal kernel does not require any optional Multiboot features.
 - `mov` copies a value into a register. `eax` is a 32-bit general-purpose CPU register. I chose `0xCAFEBABE` because it is a distinctive value that is easy to find in a trace.
 - The `.loop` label jumps to itself forever. If the kernel simply ended, the CPU would carry on executing whatever bytes follow in memory.
 - The three `dd` values form the multiboot header. GRUB searches near the start of the file for this header before jumping to the code, to check that it is loading an OS and not random data. The checksum is chosen so that `magic + flags + checksum = 0`, which is how GRUB validates the header. Without it, GRUB refuses to boot the file.
@@ -72,7 +73,7 @@ SECTIONS {
 ```
 
 - `ENTRY(loader)` makes the `loader` label the entry point.
-- `. = 0x00100000` places the kernel at 1 MB. Memory below 1 MB is used by GRUB itself, the BIOS and memory-mapped I/O, so the kernel has to sit above it.
+- `. = 0x00100000` places the kernel at 1 MB.The kernel is placed at 1 MB, which is a conventional location for kernels on x86 systems. The lower memory area is reserved for the BIOS, boot-related data and other system uses.
 
 `readelf -h kernel.elf` shows the entry point as `0x10000c`: the 12-byte multiboot header sits at `0x100000` and `loader` follows immediately after.
 
