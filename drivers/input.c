@@ -1,4 +1,5 @@
 #include "input.h"
+#include "framebuffer.h"
 
 static volatile char buffer[INPUT_BUFFER_SIZE];
 static volatile u32int head = 0;   /* written by the interrupt handler */
@@ -46,16 +47,19 @@ int readline(char *buf, int size)
     for (;;) {
         c = getc();
         if (c == '\n') {
+            fb_putc('\n');            /* echo newline */
             break;
         }
         if (c == '\b') {
             if (len > 0) {
                 len--;
+                fb_putc('\b');        /* erase on screen too */
             }
             continue;
         }
-        if (len < size - 1) {      /* leave room for '\0' */
+        if (len < size - 1) {         /* leave room for '\0' */
             buf[len++] = c;
+            fb_putc(c);               /* echo character */
         }
     }
     buf[len] = '\0';

@@ -4,9 +4,11 @@
 
 ### 1.1 Aim
 
-Make the OS react to the keyboard. Instead of polling, the keyboard raises an **interrupt** when a key is pressed. The CPU pauses what it is doing, runs my handler, reads the key, and prints the character on the screen. Backspace removes the last character and Enter moves to a new line.
+Make the OS react to the keyboard. Instead of polling, the keyboard raises an **interrupt** when a key is pressed. The CPU pauses what it is doing, runs my handler, reads the key, and passes the character on so it can be shown on the screen. Backspace removes the last character and Enter moves to a new line.
 
 ### 1.2 How a key press reaches the screen
+
+This is the Task 1 version, where the handler prints directly. In Task 2 the printing moved into `readline` (see section 1.4).
 
 ```
 key press
@@ -58,7 +60,7 @@ The table is loaded with the `lidt` instruction, wrapped in `load_idt` (`drivers
 idt.size = sizeof(struct IDTDescriptor) * INTERRUPTS_DESCRIPTOR_COUNT - 1;
 ```
 
-Only the keyboard entry (33) is installed. All other interrupt masks are set so the PIC does not deliver them:
+Only the keyboard entry (33) is installed. All other interrupts are masked so the PIC does not deliver them:
 
 ```c
 outb(PIC_1_DATA, 0xFD);   /* unmask IRQ1 only */
@@ -102,6 +104,8 @@ After `kmain` returns, `loader.asm` sits in `jmp .loop`. Interrupts still fire i
 
 The keyboard controller gives a **scan code** on port `0x60`, not an ASCII character. `keyboard_scan_code_to_ascii` converts it with a `switch` for a US QWERTY layout. Releasing a key sends the same code with bit 7 set, so key releases are ignored.
 
+Task 1 version of the handler:
+
 ```c
 case INTERRUPTS_KEYBOARD:
     while (inb(0x64) & 1) {                 /* data waiting? */
@@ -134,42 +138,58 @@ OBJECTS = loader.o kmain.o framebuffer.o io.o pic.o \
 	$(AS) $(ASFLAGS) $< -o $@
 ```
 
-`run` no longer writes a CPU trace, because every key press made `logQ.txt` grow to hundreds of MB. The old behaviour is kept as `make run-trace`.
+`make run` starts QEMU with its monitor on telnet port 45454. It does not write a CPU trace, because every key press made `logQ.txt` grow to hundreds of MB. The old behaviour is kept as `make run-trace`.
 
 ### 1.4 Differences from the worksheet code
 
-I changed some parts of the supplied code:
+I did not copy the worksheet code as it was. I treated it as a starting point, and changed the parts that were wrong for the hardware or that did not fit my own code from Part 1. There are two kinds of change: **fixes** (the worksheet version would not work correctly) and **adaptations** (the worksheet version would work, but my code already covered it).
 
-| Worksheet | My version | Why |
-|---|---|---|
-| `idt.size = sizeof(...) * 256` | `... * 256 - 1` | `lidt` expects the limit, which is the size minus one |
-| Registers pushed `eax ... edi` | Pushed `edi ... eax` | The push order must match the field order of `struct cpu_state` |
-| `buffer_index` incremented but nothing stored | Removed in Task 1 | It did not store any input; a real buffer is built in Task 2 |
-| `frame_buffer.h`, `fb_write_char`, `fb_backspace`, `fb_newline` | `framebuffer.h`, `fb_putc` | My Part 1 driver already handles these cases |
-| Duplicate `inb` | Not added | `inb` already exists in `io.s` |
+| Worksheet | My version | Kind | Why |
+|---|---|---|---|
+| `idt.size = sizeof(...) * 256` | `... * 256 - 1` | Fix | `lidt` expects the limit, which is the offset of the last byte, not the size |
+| Registers pushed `eax ... edi` | Pushed `edi ... eax` | Fix | The push order must match the field order of `struct cpu_state` |
+| `buffer_index` incremented but nothing stored | Removed in Task 1, replaced by a real circular buffer in Task 2 (`input.c`) | Fix | The worksheet version did not store any input |
+| `frame_buffer.h`, `fb_write_char`, `fb_backspace`, `fb_newline` | `framebuffer.h`, `fb_putc` | Adaptation | My Part 1 driver already handles `\b` and `\n`, so separate functions would duplicate it |
+| Duplicate `inb` | Not added | Adaptation | `inb` already exists in `io.s`, and defining it twice gives a linker error |
+
+#### Why each change was made
+
+- **`idt.size` minus one.** The `lidt` instruction reads a 16-bit limit, which is the offset of the last valid byte of the table. With the plain size, the table is declared one byte too large. The IDT here has 256 entries of 8 bytes, so the limit is `256 * 8 - 1 = 2047`.
+- **Reversed push order.** The C calling convention puts the first argument at the lowest address, and the stack grows downwards. So the register pushed **last** ends up in the **first** field of `struct cpu_state`. `eax` is the first field, so `eax` has to be pushed last. With the worksheet order, the values would land in the wrong fields (for example `edi` would be read as `eax`).
+- **No `buffer_index`.** It was incremented on every key but never used to store a character, so it did nothing. A real circular buffer with a head and a tail is built in Task 2.
+- **`fb_putc` instead of new functions.** Adding `fb_backspace` and `fb_newline` would repeat what `fb_putc` already does. Using one function keeps the code shorter and avoids two places that can go out of step.
+- **No second `inb`.** The function is already in `io.s` from the earlier worksheet, so adding the worksheet copy would cause a duplicate symbol.
+
+**Change made in Task 2.** The diagram in 1.2 and the handler in Step 6 show the Task 1 version. In Task 2 the echo moved from the interrupt handler into `readline`. The handler now only stores the character in the circular buffer with `input_put()`, which keeps it short, because an interrupt handler should not do slow work such as drawing. `readline` draws the characters it accepts, so the screen always matches the buffer. The behaviour seen on screen is the same.
 
 ### 1.5 Testing
+
+Build and run:
 
 ```bash
 make clean && make
 make run
 ```
 
-![Build output, interrupts.c and keyboard.c compiled and linked](../screenshots/part2-task1-build.png)
+![Build output, interrupts.c and keyboard.c compiled and linked](screenshots/part2-task1-build.png)
 
-I clicked on the QEMU terminal and typed. The characters appear after the `>` prompt:
+I clicked on the QEMU terminal and typed. The characters appear after the `myos>` prompt (the Task 3 terminal is already in this build):
 
-screenshots/typing.png
+![Typing characters](screenshots/typing.png)
 
-Backspace removes the last character:
+Backspace removes the last character. I typed `abc`, pressed Backspace once without pressing Enter, and the last line shows `ab`:
 
-![After pressing backspace](../screenshots/part2-task1-backspace.png)
+![After pressing backspace](screenshots/part2-task1-backspace.png) part2.task1.2
 
-Enter moves the cursor to a new line:
+Enter moves the cursor to a new line. I typed `hello` without pressing Enter, and the cursor stays on the same line:
 
-![After pressing enter](../screenshots/part2-task1-enter.png)
+![Before pressing enter](screenshots/part2-task1-enter-before.png) part2.task1.3
 
-QEMU is stopped from a second terminal. I used a different port because the default one was in use:
+After pressing Enter, the cursor moves to a new line. With the Task 3 terminal, the command output (`Unknown command: hello`) appears first, then a new prompt below it:
+
+![After pressing enter](screenshots/part2-task1-enter.png) part2.task1.4
+
+QEMU is stopped from a second terminal through the monitor port:
 
 ```bash
 telnet localhost 45454
@@ -180,6 +200,7 @@ telnet localhost 45454
 
 - **Nothing appeared when I typed.** The build worked and the interrupts fired, but `keyboard_scan_code_to_ascii` returned 0 for every key, because the `switch` was empty. I found it with `grep -c "case 0x" drivers/keyboard.c`, which gave 0. Adding the cases fixed it.
 - **Linker errors.** `undefined reference to interrupt_handler` and `interrupts_install_idt` appeared because `interrupts.o` and `keyboard.o` were not in `OBJECTS`. The code was correct but never linked.
-- **Port in use.** `make run` failed with "Address already in use" on port 45454. Another user on the shared machine was using it, so I used `make run PORT=47123`.
+- **Typed characters were not visible after adding the input buffer.** In Task 2 the interrupt handler only stored characters in the circular buffer, so nothing appeared on screen until Enter was pressed and the command ran. I found it with `grep -n "fb_putc" drivers/*.c`, which showed that nothing drew the typed characters. I fixed it by echoing inside `readline`, so the screen only shows characters that were actually accepted into the buffer. Characters dropped when the buffer is full, and Backspace at the start of a line, are not shown.
+- **Shared machine.** The QEMU monitor port must be unique on the shared cloud machine. If another user already holds port 45454, `make run` fails with "Address already in use". The same port must be used in the Makefile and in the `telnet` command.
 - **Interrupts are asynchronous.** The kernel sits in `jmp .loop` doing nothing, and the work happens only when an interrupt arrives. That is why saving and restoring every register in the stub matters: the interrupted code must not notice anything happened.
 - **A scan code is not a character.** The hardware reports which key moved, not what it means, so the OS has to do the conversion.
