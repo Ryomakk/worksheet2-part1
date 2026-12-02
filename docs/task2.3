@@ -1,8 +1,6 @@
----
+Task 3 - Terminal
 
-## Task 3 - Terminal
-
-### 3.1 Aim
+3.1 Aim
 
 Build a small shell on top of the keyboard and input buffer from Tasks 1 and 2. The terminal shows a prompt, reads a line, splits it into a command and its arguments, looks the command up in a table, and runs it. Unknown commands and empty input are handled without crashing.
 
@@ -14,9 +12,9 @@ Unknown command: foo
 Type 'help' for a list.
 ```
 
-### 3.2 Implementation
+3.2 Implementation
 
-#### Step 1 - The command table (`drivers/terminal.c`)
+Step 1 - The command table (`drivers/terminal.c`)
 
 Each command is a name, a help text and a function pointer. All commands are stored in one array, so adding a command means adding one line.
 
@@ -39,7 +37,7 @@ static const struct command commands[] = {
 
 Every handler has the same signature, `void f(char *args)`, so the terminal can call any of them the same way. `COMMAND_COUNT` is computed with `sizeof`, so the loop never needs updating when a command is added.
 
-#### Step 2 - The main loop
+Step 2 - The main loop
 
 ```c
 void terminal_run(void)
@@ -57,7 +55,7 @@ void terminal_run(void)
 
 `readline` from Task 2 does the input, including backspace, the size limit (80 characters) and the echo. The loop never returns, because the kernel has nothing else to run. While waiting, `getc` sleeps with `hlt`, so the CPU is not busy.
 
-#### Step 3 - Parsing the line (`execute`)
+Step 3 - Parsing the line (`execute`)
 
 There is no C library, so the string handling is written by hand. The line is split **in place** by replacing the first space with `'\0'`, which avoids any memory allocation:
 
@@ -86,7 +84,7 @@ if (*args == ' ') {
 
 Example: `"  echo   hi"` becomes `command = "echo"` and `args = "hi"`. The result is two valid null-terminated strings pointing into the same line buffer.
 
-#### Step 4 - Lookup and execution
+Step 4 - Lookup and execution
 
 ```c
 for (i = 0; i < COMMAND_COUNT; i++) {
@@ -102,7 +100,7 @@ fb_write("\nType 'help' for a list.\n");
 
 `str_equal` is a small replacement for `strcmp`, because the C library is not available. If nothing matches, an error message is printed and the loop continues, so a typo never stops the terminal.
 
-#### Step 5 - The commands
+Step 5 - The commands
 
 | Command | What it does |
 |---|---|
@@ -115,7 +113,7 @@ fb_write("\nType 'help' for a list.\n");
 
 Unused parameters are marked with `(void)args;`, because the build uses `-Wextra -Werror` and an unused parameter would otherwise stop the build.
 
-#### Step 6 - Starting the terminal (`source/kmain.c`)
+Step 6 - Starting the terminal (`source/kmain.c`)
 
 ```c
 interrupts_install_idt();
@@ -127,7 +125,7 @@ terminal_run();
 
 Interrupts are enabled first, because `readline` depends on keyboard interrupts. The screen is cleared so the terminal starts clean. `terminal.o` was added to `OBJECTS` in the Makefile.
 
-### 3.3 Handling bad input
+3.3 Handling bad input
 
 | Input | Behaviour |
 |---|---|
@@ -138,7 +136,7 @@ Interrupts are enabled first, because `readline` depends on keyboard interrupts.
 | Line longer than 80 characters | `readline` stops storing at `size - 1`, so there is no overflow |
 | Command with no arguments needed | `args` points to an empty string, never `NULL` |
 
-### 3.4 Testing
+3.4 Testing
 
 ```bash
 make clean && make
@@ -147,19 +145,19 @@ make run PORT=48231
 
 Start-up and `help`:
 
-![Terminal start-up and the help command](../screenshots/part2-task3-help.png)
+screenshots/part2.task3-help.png
 
 `echo` and `version`:
 
-![echo hello world and version](../screenshots/part2-task3-echo.png)
+part2.task3-echo.png
 
 An unknown command and an empty line:
 
-![Unknown command message and empty input](../screenshots/part2-task3-unknown.png)
+screenshots/part2.task3-unknown.png
 
 `clear` removes everything and leaves only the prompt:
 
-![Screen after clear](../screenshots/part2-task3-clear.png)
+screenshots/part2.task3-clear.png
 
 QEMU is stopped from a second terminal:
 

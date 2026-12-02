@@ -1,8 +1,6 @@
----
+Task 2 - Input buffer API (`getc` / `readline`)
 
-## Task 2 - Input buffer API (`getc` / `readline`)
-
-### 2.1 Aim
+2.1 Aim
 
 In Task 1 the interrupt handler printed each character straight to the screen. That is fine for echoing, but other parts of the OS cannot ask "what did the user type?". Task 2 adds an **input buffer**. The interrupt handler stores characters in it, and the rest of the kernel takes them out later with `getc()` or `readline()`.
 
@@ -11,9 +9,9 @@ key press -> interrupt_handler -> input_put()  -> [ circular buffer ] -> getc() 
               (producer: writes head)                                   (consumer: writes tail)
 ```
 
-### 2.2 Implementation
+2.2 Implementation
 
-#### Step 1 - The circular buffer (`drivers/input.c`)
+Step 1 - The circular buffer (`drivers/input.c`)
 
 The buffer is a fixed array of 256 bytes with two indexes:
 
@@ -43,7 +41,7 @@ int input_put(char c)
 - **Full** when `(head + 1) % SIZE == tail`. One slot is always left unused. Without it, "full" and "empty" would both look like `head == tail` and could not be told apart.
 - **Overflow:** when the buffer is full the new character is **dropped**. The old, unread characters are never overwritten, and nothing is written outside the array. `input_put` returns 0 so the caller knows.
 
-#### Step 2 - `getc` (`drivers/input.c`)
+Step 2 - `getc` (`drivers/input.c`)
 
 `input_try_getc` is the non-blocking version. It returns `-1` if the buffer is empty. `getc` builds on it and waits until a character arrives:
 
@@ -71,7 +69,7 @@ char getc(void)
 
 This is how the empty-buffer case is handled. `getc` does not return garbage, and it does not spin at full speed. `hlt` stops the CPU until the next interrupt, and the next key press wakes it up. `input_try_getc` is there for code that must not wait. Both are declared in `input.h`, so any part of the kernel can call them.
 
-#### Step 3 - `readline` (`drivers/input.c`)
+Step 3 - `readline` (`drivers/input.c`)
 
 `readline(buf, size)` reads characters with `getc` until Enter, and stores them in a buffer supplied by the caller:
 
@@ -113,7 +111,7 @@ int readline(char *buf, int size)
 - The echo happens in `readline`, not in the interrupt handler. This way a character that is rejected (line too long) is not shown, and backspace is handled in one place.
 - The return value is the length of the line.
 
-#### Step 4 - Connecting the interrupt handler (`drivers/interrupts.c`)
+Step 4 - Connecting the interrupt handler (`drivers/interrupts.c`)
 
 The handler no longer prints. It only puts the character into the buffer:
 
@@ -125,7 +123,7 @@ if (ascii != 0) {
 
 Keeping the handler this short is good practice: interrupt handlers should do as little as possible.
 
-#### Step 5 - Synchronisation between the handler and the buffer
+Step 5 - Synchronisation between the handler and the buffer
 
 There is one producer (the interrupt handler) and one consumer (`getc`). Each index is written by only one side:
 
@@ -136,7 +134,7 @@ So the two sides never write the same variable and no lock is needed. Both index
 
 **Known limitation:** if a key interrupt arrives between the `head == tail` check and the `hlt` in `getc`, the CPU sleeps until the *next* interrupt, so that character is seen one key press late. Using `sti; hlt` as a pair would remove this gap. I left it out because the keyboard is the only interrupt source and the effect is small.
 
-#### Step 6 - Makefile
+Step 6 - Makefile
 
 `input.o` was added to `OBJECTS`:
 
@@ -146,7 +144,7 @@ OBJECTS = loader.o kmain.o framebuffer.o io.o pic.o \
           interrupts.o keyboard.o input.o
 ```
 
-### 2.3 Testing
+2.3 Testing
 
 The test is in `kmain`. It reads one line with a large buffer, then one with a tiny buffer (8 bytes) to test the size limit:
 
@@ -171,7 +169,7 @@ fb_write("\n");
 
 I typed `hello` for the first line, and `abcdefghijkl` (12 characters) for the second:
 
-screenshot part2.task2
+screenshot part2.task2.png
 
 | Test | Result |
 |---|---|
@@ -180,7 +178,7 @@ screenshot part2.task2
 | Waiting without typing | The screen does not freeze or flicker, because `getc` sleeps with `hlt` and wakes on the next key |
 | Backspace | Removes the last character from both the screen and the stored line |
 
-### 2.4 Problems and what I learned
+2.4 Problems and what I learned
 
 - **`implicit declaration of function 'readline'`.** `kmain.c` did not include `input.h`. `-Werror` turns this warning into an error, so the build stopped. Adding `#include "input.h"` fixed it.
 - **Typing did nothing at first.** The build passed, but `interrupts.c` was still printing with `fb_putc` and never called `input_put`, so the characters never reached `readline`. I found it with `grep -n "input" drivers/interrupts.c`, which showed no `input_put`. Switching the handler to `input_put` fixed it.
