@@ -145,36 +145,36 @@ make run PORT=48231
 
 Start-up and `help`:
 
-screenshots/part2.task3-help.png
+![alt text](../screenshots/part2.task3-help.png)
 
 `echo` and `version`:
 
-part2.task3-echo.png
+![alt text](../screenshots/part2.task3-echo.png)
 
 An unknown command and an empty line:
 
-screenshots/part2.task3-unknown.png
+![alt text](../screenshots/part2.task3-unknown.png)
 
 `clear` removes everything and leaves only the prompt:
 
-screenshots/part2.task3-clear.png
+![alt text](../screenshots/part2.clear.png)
 
 QEMU is stopped from a second terminal:
 
 ```bash
-telnet localhost 48231
+telnet localhost 45454
 (qemu) quit
 ```
 
-### 3.5 Problems and what I learned
+3.5 Problems and what I learned
 
-- **The terminal never appeared.** The screen kept showing `Type a line:` from Task 2. The build passed, but `kmain.c` still contained the old test block, which waited for input before reaching `terminal_run()`. A successful build does not mean the new code runs, so I checked with `grep -n "terminal\|readline" source/kmain.c`.
-- **Repeated pasting.** While fixing `kmain.c` the same lines were pasted several times, so `interrupts_install_idt()` and `terminal_run()` appeared more than once. I rebuilt the end of the file in one step with `head`, `cat` and a heredoc, then checked it with `grep`. Looking at the file with `tail` before editing it avoids this.
-- **A stale QEMU.** An old QEMU process kept the monitor port and showed the previous version of the OS. `pkill -9 -u $USER qemu-system-i386` removed it, and I used another port with `PORT=48231`.
-- **Function pointers make a clean design.** A table of `{name, help, function}` replaces a long `if/else` chain, and the same table drives both lookup and `help`.
-- **Without a C library everything is manual.** `strcmp` and the string splitting had to be written by hand. Splitting in place avoids needing `malloc`.
-- **Layers build on each other.** The terminal is short only because the earlier tasks work: interrupts feed the buffer, `readline` edits the line, and the framebuffer draws it.
+- The terminal never appeared. The screen kept showing `Type a line:` from Task 2. The build passed, but `kmain.c` still contained the old test block, which waited for input before reaching `terminal_run()`. A successful build does not mean the new code runs, so I checked with `grep -n "terminal\|readline" source/kmain.c`.
+- Repeated pasting. While fixing `kmain.c` the same lines were pasted several times, so `interrupts_install_idt()` and `terminal_run()` appeared more than once. I rebuilt the end of the file in one step with `head`, `cat` and a heredoc, then checked it with `grep`. Looking at the file with `tail` before editing it avoids this.
+- A stale QEMU. An old QEMU process kept the monitor port and showed the previous version of the OS. `pkill -9 -u $USER qemu-system-i386` removed it, and I used another port with `PORT=48231`.
+- Function pointers make a clean design. A table of `{name, help, function}` replaces a long `if/else` chain, and the same table drives both lookup and `help`.
+- Without a C library everything is manual. `strcmp` and the string splitting had to be written by hand. Splitting in place avoids needing `malloc`.
+- Layers build on each other. The terminal is short only because the earlier tasks work: interrupts feed the buffer, `readline` edits the line, and the framebuffer draws it.
 
-### 3.6 Possible extensions
+3.6 Possible extensions
 
 Not implemented, but the structure allows them: command history with the arrow keys (needs extended scan codes), tab completion over `commands[]`, colour commands through `fb_set_color`, and a `shutdown` command.

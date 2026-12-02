@@ -76,7 +76,7 @@ In curses mode QEMU takes over the terminal, so `Ctrl-C` no longer works. I quit
 $ telnet localhost 45454
 Trying 127.0.0.1...
 Connected to localhost.
-Escape character is '^]'.
+Escape character is '^'.
 QEMU 8.2.2 monitor - type 'help' for more information
 (qemu) quit
 Connection closed by foreign host.
